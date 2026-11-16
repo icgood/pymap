@@ -10,7 +10,7 @@ from .. import Params, Space, EndLine
 from ..exceptions import NotParseable
 from ..primitives import Atom, List
 from ..specials import AString, Mailbox, SequenceSet, Flag, FetchAttribute, \
-    SearchKey, ExtensionOptions
+    SearchKey, ExtensionOption, ExtensionOptions
 from ...flags import FlagOp
 
 __all__ = ['CheckCommand', 'CloseCommand', 'ExpungeCommand', 'CopyCommand',
@@ -311,16 +311,25 @@ class SearchCommand(CommandSelect):
 
     See Also:
         `RFC 3501 6.4.4. <https://tools.ietf.org/html/rfc3501#section-6.4.4>`_
+        `RFC 4731 3.1. <https://tools.ietf.org/html/rfc4731#section-3.1>`_
 
     Args:
         tag: The command tag.
         keys: The search keys.
         charset: The charset in use by the search keys.
+        options: The search command options. An extended search has the
+            ``RETURN`` option, whose argument lists the result options.
 
     """
 
     command = b'SEARCH'
     uid: ClassVar[bool] = False
+
+    #: The ``RETURN`` result options supported by extended search.
+    return_supported: ClassVar[frozenset[bytes]] = frozenset(
+        [b'MIN', b'MAX', b'ALL', b'COUNT'])
+
+    _return_pattern = re.compile(br' +RETURN(?= )', re.IGNORECASE)
 
     def __init__(self, tag: bytes, keys: Iterable[SearchKey],
                  charset: str | None,
@@ -353,12 +362,21 @@ class SearchCommand(CommandSelect):
     @classmethod
     def _parse_options(cls, buf: memoryview, params: Params) \
             -> tuple[ExtensionOptions, memoryview]:
-        start = cls._whitespace_length(buf)
-        if bytes(buf[start:start + 6]) == b'RETURN':
-            return ExtensionOptions.parse(buf[start + 6:], params)
-        else:
-            options, _ = ExtensionOptions.parse(memoryview(b''), params)
-            return options, buf
+        match = cls._return_pattern.match(buf)
+        if match is None:
+            return ExtensionOptions.empty(), buf
+        _, buf = Space.parse(buf[match.end(0):], params)
+        # The list is parsed as-is, so that a result option with arguments,
+        # e.g. "PARTIAL 1:100" (RFC 9394), will not break the parsing.
+        return_options, buf = List.parse(
+            buf, params.copy(expected=[AString, List]))
+        for opt in return_options.value:
+            if not isinstance(opt, AString) or \
+                    opt.value.upper() not in cls.return_supported:
+                raise NotParseable(buf)
+        options = ExtensionOptions(
+            [ExtensionOption(b'RETURN', return_options)])
+        return options, buf
 
     @classmethod
     def parse(cls, buf: memoryview, params: Params) \

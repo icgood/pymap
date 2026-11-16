@@ -8,7 +8,7 @@ from pymap.parsing.command.select import ExpungeCommand, CopyCommand, \
     MoveCommand, FetchCommand, StoreCommand, SearchCommand, \
     UidExpungeCommand, UidCopyCommand, UidMoveCommand, UidFetchCommand, \
     UidStoreCommand, UidSearchCommand, IdleCommand
-from pymap.parsing.specials import FetchAttribute, SearchKey, Flag
+from pymap.parsing.specials import AString, FetchAttribute, SearchKey, Flag
 
 
 class TestExpungeCommand(unittest.TestCase):
@@ -183,6 +183,35 @@ class TestSearchCommand(unittest.TestCase):
     def test_parse_error(self):
         with self.assertRaises(NotParseable):
             SearchCommand.parse(b' TEST\n', Params())
+
+    def test_parse_no_return(self):
+        ret, _ = SearchCommand.parse(b' ALL\n', Params())
+        self.assertIsNone(ret.options.get(b'RETURN'))
+
+    def test_parse_return(self):
+        ret, buf = SearchCommand.parse(
+            b' return (min Max COUNT) CHARSET UTF-8 ALL\n  ', Params())
+        return_options = ret.options.get(b'RETURN')
+        self.assertIsNotNone(return_options)
+        self.assertEqual([b'min', b'Max', b'COUNT'],
+                         [opt.value for opt in return_options.get_as(AString)])
+        self.assertEqual('UTF-8', ret.charset)
+        self.assertSetEqual({SearchKey(b'ALL')}, ret.keys)
+        self.assertEqual(b'  ', buf)
+
+    def test_parse_return_empty(self):
+        ret, _ = SearchCommand.parse(b' RETURN () ALL\n', Params())
+        return_options = ret.options.get(b'RETURN')
+        self.assertIsNotNone(return_options)
+        self.assertEqual(0, len(return_options))
+
+    def test_parse_return_error(self):
+        with self.assertRaises(NotParseable):
+            SearchCommand.parse(b' RETURN (PARTIAL) ALL\n', Params())
+        with self.assertRaises(NotParseable):
+            SearchCommand.parse(b' RETURN (MIN ALL\n', Params())
+        with self.assertRaises(NotParseable):
+            SearchCommand.parse(b' RETURN ((MIN)) ALL\n', Params())
 
 
 class TestIdleCommand(unittest.TestCase):
